@@ -1,6 +1,9 @@
 package com.ninatube.app
 
 import com.ninatube.app.data.Category
+import com.ninatube.app.data.Channel
+import com.ninatube.app.data.ChannelRef
+import com.ninatube.app.data.Subtitle
 import com.ninatube.app.data.PageToken
 import com.ninatube.app.data.PlayableSource
 import com.ninatube.app.data.Quality
@@ -8,6 +11,7 @@ import com.ninatube.app.data.VideoDetails
 import com.ninatube.app.data.VideoItem
 import com.ninatube.app.data.VideoPage
 import com.ninatube.app.data.VideoRepository
+import java.io.File
 
 object Token : PageToken
 
@@ -26,6 +30,10 @@ fun item(n: Int, live: Boolean = false) = VideoItem(
     isLive = live,
 )
 
+val channel = ChannelRef("https://www.youtube.com/channel/chats", "Chaîne des chats", "https://img/0")
+val french = Subtitle("Français", "fr", "https://s/fr")
+val english = Subtitle("Anglais (auto)", "en", "https://s/en")
+
 fun videoDetails(url: String = item(0).url) = VideoDetails(
     url = url,
     title = item(0).title,
@@ -37,6 +45,9 @@ fun videoDetails(url: String = item(0).url) = VideoDetails(
     isLive = false,
     qualities = listOf(1080, 720, 360).map { Quality("${it}p", it, PlayableSource.Hls("https://h/$it")) },
     related = listOf(item(1), item(2)),
+    durationSeconds = 600,
+    channelRef = channel,
+    subtitles = listOf(french, english),
 )
 
 class FakeRepository : VideoRepository {
@@ -57,4 +68,17 @@ class FakeRepository : VideoRepository {
         opened += url
         return answer(videoDetails(url))
     }
+    override suspend fun channel(url: String) =
+        answer(Channel(ChannelRef("autre-adresse", "Chaîne des chats", null), 1_260_000, VideoPage(listOf(item(0)), Token)))
+    override suspend fun latest(channel: ChannelRef): List<VideoItem> {
+        refreshed += channel.name
+        if (channel.name in failing) throw java.io.IOException()
+        return latest.getValue(channel.name)
+    }
+    override suspend fun subtitleFile(subtitle: Subtitle) =
+        if (subtitle.language in failing) throw java.io.IOException() else File("/tmp/${subtitle.language}.ttml")
+
+    val refreshed = mutableListOf<String>()
+    val failing = mutableSetOf<String>()
+    var latest = emptyMap<String, List<VideoItem>>()
 }

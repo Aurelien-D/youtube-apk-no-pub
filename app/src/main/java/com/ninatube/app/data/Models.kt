@@ -12,6 +12,11 @@ data class VideoItem(
     val viewCount: Long,
     val uploadedAt: String?,
     val isLive: Boolean,
+    val channelUrl: String? = null,
+    /** Date exacte en millisecondes, quand la source la donne à la place de [uploadedAt]. */
+    val publishedAt: Long? = null,
+    /** Part déjà regardée, de 0 à 1. */
+    val progress: Float? = null,
 )
 
 /** Une page de résultats ; [next] est opaque et vaut null sur la dernière page. */
@@ -28,6 +33,13 @@ enum class Category(val id: String) {
     MOVIES("trending_movies_and_shows"),
 }
 
+/** De quoi afficher et retrouver une chaîne suivie. */
+data class ChannelRef(val url: String, val name: String, val avatarUrl: String?)
+
+data class Channel(val ref: ChannelRef, val subscriberCount: Long, val videos: VideoPage)
+
+data class Subtitle(val label: String, val language: String, val url: String)
+
 data class VideoDetails(
     val url: String,
     val title: String,
@@ -40,17 +52,22 @@ data class VideoDetails(
     /** De la meilleure à la moins bonne qualité, jamais vide. */
     val qualities: List<Quality>,
     val related: List<VideoItem>,
-)
+    val durationSeconds: Long = 0,
+    /** Absente pour les rares vidéos sans page de chaîne. */
+    val channelRef: ChannelRef? = null,
+    val subtitles: List<Subtitle> = emptyList(),
+) {
+    fun toItem() = VideoItem(
+        url, title, channel, thumbnailUrl, durationSeconds, viewCount, uploadedAt, isLive, channelRef?.url,
+    )
+}
 
 data class Quality(val label: String, val height: Int, val source: PlayableSource)
 
 /** Un flux et, s'il en existe un, le manifeste DASH généré qui permet de le lire par segments. */
 data class Track(val url: String, val dashManifest: String? = null)
 
-/**
- * Tout ce que le service de lecture doit connaître pour lire une vidéo. Transite par un [Bundle]
- * car l'interface et le service ne communiquent que par la session multimédia.
- */
+/** Où trouver l'image et le son d'une vidéo. */
 sealed interface PlayableSource {
     data class Hls(val url: String) : PlayableSource
 

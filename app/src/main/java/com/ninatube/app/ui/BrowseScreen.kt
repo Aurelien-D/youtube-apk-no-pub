@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -23,8 +22,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -147,23 +144,7 @@ fun BrowseScreen(
             feed.loading -> Loading()
             feed.error != null -> Message(stringResource(feed.error), onRetry)
             feed.items.isEmpty() -> Message(stringResource(R.string.no_results), onRetry)
-            else -> Feed(feed, onOpen, onLoadMore)
+            else -> VideoFeed(feed.items, onOpen, loadingMore = feed.loadingMore, onLoadMore = onLoadMore)
         }
-    }
-}
-
-@Composable
-private fun Feed(feed: FeedState, onOpen: (VideoItem) -> Unit, onLoadMore: () -> Unit) {
-    val list = rememberLazyListState()
-    val nearEnd by remember {
-        derivedStateOf {
-            val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            last >= list.layoutInfo.totalItemsCount - 5
-        }
-    }
-    LaunchedEffect(nearEnd, feed.items.size) { if (nearEnd) onLoadMore() }
-    LazyColumn(Modifier.fillMaxSize(), list) {
-        items(feed.items, key = VideoItem::url) { VideoCard(it, onClick = { onOpen(it) }) }
-        if (feed.loadingMore) item { Loading() }
     }
 }

@@ -4,6 +4,9 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
@@ -23,10 +26,19 @@ import coil3.annotation.DelicateCoilApi
 import coil3.decode.DataSource
 import coil3.intercept.Interceptor
 import coil3.request.SuccessResult
+import com.ninatube.app.data.ChannelRef
 import com.ninatube.app.data.Quality
+import com.ninatube.app.data.SettingsState
+import com.ninatube.app.data.Subtitle
+import com.ninatube.app.ui.BottomBar
 import com.ninatube.app.ui.BrowseScreen
+import com.ninatube.app.ui.ChannelScreen
+import com.ninatube.app.ui.LibraryScreen
 import com.ninatube.app.ui.MiniPlayer
 import com.ninatube.app.ui.NinaTubeTheme
+import com.ninatube.app.ui.SettingsContent
+import com.ninatube.app.ui.SubscriptionsScreen
+import com.ninatube.app.ui.Tab
 import com.ninatube.app.ui.WatchScreen
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -81,6 +93,7 @@ class ScreensTest {
             Column {
                 Browse(FeedState(items = listOf(item(0), item(1), item(2, live = true))), modifier = Modifier.weight(1f))
                 MiniPlayer(item(2).title, item(2).thumbnailUrl, playing = true, {}, {}, {})
+                BottomBar(Tab.HOME) {}
             }
         }
         compose.onNodeWithText("Podcasts").assertIsDisplayed()
@@ -100,10 +113,12 @@ class ScreensTest {
     fun `lecture et choix de la qualite`() {
         val details = videoDetails()
         var chosen: Quality? = null
+        var subtitle: Subtitle? = null
         show {
             WatchScreen(
                 WatchState(details.url, details = details, quality = details.qualities[0]),
-                videoOnly = false, {}, {}, { chosen = it }, {}, {},
+                videoOnly = false, {}, {}, { chosen = it }, { subtitle = it },
+                favorite = true, {}, subscribed = false, {}, {}, {}, {},
             ) {}
         }
         compose.onNodeWithText("Vidéos similaires").assertIsDisplayed()
@@ -111,6 +126,9 @@ class ScreensTest {
         compose.onNodeWithText("Qualité : 1080p").performClick()
         compose.onNodeWithText("720p").performClick()
         assertEquals("720p", chosen?.label)
+        compose.onNodeWithText("Sous-titres").performClick()
+        compose.onNodeWithText("Français").performClick()
+        assertEquals(french, subtitle)
     }
 
     @Test
@@ -119,11 +137,42 @@ class ScreensTest {
         show {
             WatchScreen(
                 WatchState("u", preview = item(0), error = R.string.error_blocked),
-                videoOnly = false, {}, {}, {}, {}, { retried = true },
+                videoOnly = false, {}, {}, {}, {},
+                favorite = false, {}, subscribed = false, {}, {}, {}, { retried = true },
             ) {}
         }
         save("erreur")
         compose.onNodeWithText("Réessayer").performClick()
         assertEquals(true, retried)
+    }
+
+    @Test
+    fun `abonnements, chaine, bibliotheque et reglages`() {
+        val channels = listOf(channel, ChannelRef("b", "Cuisine simple", "https://img/1"), ChannelRef("c", "Sentiers", "https://img/2"))
+        val videos = listOf(item(0), item(1), item(2)).mapIndexed { n, it ->
+            it.copy(viewCount = 0, uploadedAt = null, publishedAt = System.currentTimeMillis() - (n + 1) * 5 * 3_600_000L)
+        }
+        var page by mutableStateOf(0)
+        show {
+            when (page) {
+                0 -> SubscriptionsScreen(channels, SubscriptionFeedState(videos), {}, {}, {})
+                1 -> ChannelScreen(ChannelState(channel, 1_260_000, videos, loading = false), true, {}, {}, {}, {}, {})
+                2 -> LibraryScreen(emptyList(), videos.map { it.copy(progress = 0.4f) }, SettingsState(), {}, {}, { _, _ -> }, {})
+                else -> SettingsContent(SettingsState(), { _, _ -> }, {})
+            }
+        }
+        compose.onNodeWithText("Cuisine simple").assertIsDisplayed()
+        save("abonnements")
+        page = 1
+        compose.onNodeWithText("Abonné").assertIsDisplayed()
+        save("chaine")
+        page = 2
+        compose.onNodeWithText("Aucun favori", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Historique").performClick()
+        compose.onNodeWithText("Effacer l'historique").assertIsDisplayed()
+        save("historique")
+        page = 3
+        compose.onNodeWithText("Sponsors").assertIsDisplayed()
+        save("reglages")
     }
 }

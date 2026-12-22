@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +49,7 @@ import coil3.compose.AsyncImage
 import com.ninatube.app.R
 import com.ninatube.app.WatchState
 import com.ninatube.app.data.Quality
+import com.ninatube.app.data.Subtitle
 import com.ninatube.app.data.VideoDetails
 import com.ninatube.app.data.VideoItem
 
@@ -62,6 +64,12 @@ fun WatchScreen(
     onBack: () -> Unit,
     onShare: () -> Unit,
     onQuality: (Quality) -> Unit,
+    onSubtitle: (Subtitle?) -> Unit,
+    favorite: Boolean,
+    onFavorite: (Boolean) -> Unit,
+    subscribed: Boolean,
+    onSubscribe: (Boolean) -> Unit,
+    onChannel: () -> Unit,
     onOpen: (VideoItem) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
@@ -86,7 +94,9 @@ fun WatchScreen(
         }
         if (!videoOnly) {
             LazyColumn(Modifier.fillMaxSize()) {
-                item { Header(state, onShare, onQuality) }
+                item {
+                    Header(state, onShare, onQuality, onSubtitle, favorite, onFavorite, subscribed, onSubscribe, onChannel)
+                }
                 val related = state.details?.related.orEmpty()
                 if (related.isNotEmpty()) {
                     item {
@@ -104,18 +114,58 @@ fun WatchScreen(
 }
 
 @Composable
-private fun Header(state: WatchState, onShare: () -> Unit, onQuality: (Quality) -> Unit) {
+private fun Header(
+    state: WatchState,
+    onShare: () -> Unit,
+    onQuality: (Quality) -> Unit,
+    onSubtitle: (Subtitle?) -> Unit,
+    favorite: Boolean,
+    onFavorite: (Boolean) -> Unit,
+    subscribed: Boolean,
+    onSubscribe: (Boolean) -> Unit,
+    onChannel: () -> Unit,
+) {
     val details = state.details
     Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
         Text(state.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Text(
-            if (details != null) metadata(details.channel, details.viewCount, details.uploadedAt)
+            if (details != null) metadata(null, details.viewCount, details.uploadedAt)
             else state.preview?.subtitle().orEmpty(),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (details != null && state.quality != null) QualityChip(details.qualities, state.quality, onQuality)
+        if (details?.channelRef != null) {
+            ChannelHeader(details.channelRef, subscribed, onSubscribe, Modifier.clickable(onClick = onChannel))
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (details != null) {
+                AssistChip(
+                    onClick = { onFavorite(!favorite) },
+                    label = { Text(stringResource(R.string.favorite)) },
+                    leadingIcon = { ChipIcon(if (favorite) R.drawable.ic_favorite else R.drawable.ic_favorite_border) },
+                )
+            }
+            if (details != null && state.quality != null) {
+                ChoiceChip(
+                    icon = R.drawable.ic_tune,
+                    label = "${stringResource(R.string.quality)} : ${state.quality.label}",
+                    choices = details.qualities,
+                    selected = state.quality,
+                    name = { it.label },
+                    onSelect = onQuality,
+                )
+            }
+            if (details != null && details.subtitles.isNotEmpty()) {
+                val off = stringResource(R.string.subtitles_off)
+                ChoiceChip(
+                    icon = R.drawable.ic_subtitles,
+                    label = state.subtitle?.label ?: stringResource(R.string.subtitles),
+                    choices = listOf(null) + details.subtitles,
+                    selected = state.subtitle,
+                    name = { it?.label ?: off },
+                    onSelect = onSubtitle,
+                )
+            }
             AssistChip(
                 onClick = onShare,
                 label = { Text(stringResource(R.string.share)) },
@@ -128,18 +178,25 @@ private fun Header(state: WatchState, onShare: () -> Unit, onQuality: (Quality) 
 }
 
 @Composable
-private fun QualityChip(qualities: List<Quality>, selected: Quality, onSelect: (Quality) -> Unit) {
+private fun <T> ChoiceChip(
+    icon: Int,
+    label: String,
+    choices: List<T>,
+    selected: T,
+    name: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Box {
         AssistChip(
-            onClick = { open = qualities.size > 1 },
-            label = { Text("${stringResource(R.string.quality)} : ${selected.label}") },
-            leadingIcon = { ChipIcon(R.drawable.ic_tune) },
+            onClick = { open = choices.size > 1 },
+            label = { Text(label) },
+            leadingIcon = { ChipIcon(icon) },
         )
         DropdownMenu(open, onDismissRequest = { open = false }) {
-            qualities.forEach {
+            choices.forEach {
                 DropdownMenuItem(
-                    text = { Text(it.label, fontWeight = if (it == selected) FontWeight.Bold else null) },
+                    text = { Text(name(it), fontWeight = if (it == selected) FontWeight.Bold else null) },
                     onClick = {
                         open = false
                         if (it != selected) onSelect(it)
