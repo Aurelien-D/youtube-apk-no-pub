@@ -9,6 +9,7 @@ import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
 import android.widget.Toast
@@ -16,10 +17,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
@@ -27,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -48,16 +52,23 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.ninatube.app.data.Category
+import com.ninatube.app.data.Release
+import com.ninatube.app.data.Takeout
 import com.ninatube.app.data.YouTubeLinks
 import com.ninatube.app.playback.PlaybackService
 import com.ninatube.app.ui.BottomBar
 import com.ninatube.app.ui.BrowseScreen
 import com.ninatube.app.ui.ChannelScreen
+import com.ninatube.app.ui.ImportDialog
 import com.ninatube.app.ui.LibraryScreen
 import com.ninatube.app.ui.MiniPlayer
 import com.ninatube.app.ui.NinaTubeTheme
+import com.ninatube.app.ui.SettingsContent
+import com.ninatube.app.ui.SideBar
 import com.ninatube.app.ui.SubscriptionsScreen
 import com.ninatube.app.ui.Tab
+import com.ninatube.app.ui.UpdateBanner
 import com.ninatube.app.ui.VideoSurface
 import com.ninatube.app.ui.WatchScreen
 import kotlinx.coroutines.guava.await
@@ -67,14 +78,23 @@ class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels {
         viewModelFactory {
             initializer {
-                MainViewModel(app.repository, app.library, app.settings, app.sponsorBlock, ::defaultMaxHeight)
+                MainViewModel(
+                    app.repository, app.library, app.personalFeed, app.settings, app.sponsorBlock, ::defaultMaxHeight,
+                )
             }
         }
     }
     private val libraryViewModel: LibraryViewModel by viewModels {
-        viewModelFactory { initializer { LibraryViewModel(app.repository, app.library) } }
+        viewModelFactory { initializer { LibraryViewModel(app.repository, app.library, app.personalFeed) } }
     }
     private val app get() = application as NinaTubeApp
+
+    private var importOpen by mutableStateOf(false)
+    private val chooseImport = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            libraryViewModel.import({ contentResolver.openInputStream(uri) }) { viewModel.showCategory(Category.FOR_YOU) }
+        }
+    }
 
     private var controller by mutableStateOf<MediaController?>(null)
     private var isPlaying by mutableStateOf(false)
@@ -99,6 +119,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         connectToPlayer()
+        app.updater.checkInBackground()
         if (savedInstanceState == null) handle(intent)
         setContent { NinaTubeTheme { Content() } }
     }
@@ -151,7 +172,13 @@ class MainActivity : ComponentActivity() {
         var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
         // Garde la position dans les listes pendant qu'on regarde une vidéo ou change d'onglet.
         val saved = rememberSaveableStateHolder()
+        val history by app.library.history.collectAsStateWithLifecycle()
+        val update by app.updater.state.collectAsStateWithLifecycle()
+        val importState by libraryViewModel.import.collectAsStateWithLifecycle()
 
+        val unfinished = remember(history) {
+            history.asSequence().filter { (it.progress ?: 0f) in 0.03f..0.95f }.take(10).toList()
+        }
         LaunchedEffect(Unit) {
             viewModel.messages.collect { Toast.makeText(this@MainActivity, it, Toast.LENGTH_LONG).show() }
         }
@@ -164,6 +191,7 @@ class MainActivity : ComponentActivity() {
         val expanded = watch?.takeIf { it.expanded }
         var fullscreenRequested by rememberSaveable { mutableStateOf(false) }
         val configuration = LocalConfiguration.current
+        val wide = configuration.screenWidthDp >= 600
         val phone = configuration.smallestScreenWidthDp < 600
         val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val fullscreen = expanded != null && (fullscreenRequested || (phone && landscape))
@@ -190,6 +218,7 @@ class MainActivity : ComponentActivity() {
             if (fullscreen) setFullscreen(false) else viewModel.collapse()
         }
 
+        Import(importState)
         Surface(Modifier.fillMaxSize()) {
             if (expanded != null) {
                 WatchScreen(
@@ -216,85 +245,122 @@ class MainActivity : ComponentActivity() {
                     VideoSurface(controller, !inPictureInPicture, fullscreen, ::setFullscreen, modifier)
                 }
             } else {
-                Column(Modifier.safeDrawingPadding()) {
-                    Box(Modifier.weight(1f)) {
-                        val openChannel = channel
-                        saved.SaveableStateProvider(openChannel?.ref?.url ?: tab.name) {
-                            when {
-                                openChannel != null -> {
-                                    BackHandler(onBack = libraryViewModel::closeChannel)
-                                    ChannelScreen(
-                                        state = openChannel,
-                                        subscribed = subscriptions.orEmpty().any { it.url == openChannel.ref.url },
-                                        onSubscribe = { app.library.setSubscribed(openChannel.ref, it) },
-                                        onBack = libraryViewModel::closeChannel,
+                fun select(chosen: Tab) {
+                    libraryViewModel.closeChannel()
+                    tab = chosen
+                }
+                Row(Modifier.safeDrawingPadding()) {
+                    if (wide) SideBar(tab, ::select)
+                    Column(Modifier.weight(1f)) {
+                        UpdateBanner(update, ::installUpdate)
+                        Box(Modifier.weight(1f)) {
+                            val openChannel = channel
+                            saved.SaveableStateProvider(openChannel?.ref?.url ?: tab.name) {
+                                when {
+                                    openChannel != null -> {
+                                        BackHandler(onBack = libraryViewModel::closeChannel)
+                                        ChannelScreen(
+                                            state = openChannel,
+                                            subscribed = subscriptions.orEmpty().any { it.url == openChannel.ref.url },
+                                            onSubscribe = { app.library.setSubscribed(openChannel.ref, it) },
+                                            onBack = libraryViewModel::closeChannel,
+                                            onOpen = viewModel::open,
+                                            onLoadMore = libraryViewModel::loadMoreOfChannel,
+                                            onRetry = { libraryViewModel.openChannel(openChannel.ref) },
+                                        )
+                                    }
+                                    tab == Tab.HOME -> BrowseScreen(
+                                        feed = feed,
+                                        unfinished = unfinished,
+                                        suggestions = suggestions,
+                                        onQueryChange = viewModel::onQueryChanged,
+                                        onSubmit = viewModel::submit,
+                                        onDismissSuggestions = viewModel::clearSuggestions,
+                                        onCategory = viewModel::showCategory,
                                         onOpen = viewModel::open,
-                                        onLoadMore = libraryViewModel::loadMoreOfChannel,
-                                        onRetry = { libraryViewModel.openChannel(openChannel.ref) },
+                                        onLoadMore = viewModel::loadMore,
+                                        onRetry = viewModel::retryFeed,
                                     )
-                                }
-                                tab == Tab.HOME -> BrowseScreen(
-                                    feed = feed,
-                                    suggestions = suggestions,
-                                    onQueryChange = viewModel::onQueryChanged,
-                                    onSubmit = viewModel::submit,
-                                    onDismissSuggestions = viewModel::clearSuggestions,
-                                    onCategory = viewModel::showCategory,
-                                    onOpen = viewModel::open,
-                                    onLoadMore = viewModel::loadMore,
-                                    onRetry = viewModel::retryFeed,
-                                )
-                                tab == Tab.SUBSCRIPTIONS -> {
-                                    val subscriptionFeed by libraryViewModel.feed.collectAsStateWithLifecycle()
-                                    LaunchedEffect(subscriptions) { libraryViewModel.refresh(force = false) }
-                                    BackHandler { tab = Tab.HOME }
-                                    SubscriptionsScreen(
-                                        channels = subscriptions,
-                                        feed = subscriptionFeed,
-                                        onRefresh = { libraryViewModel.refresh(force = true) },
-                                        onChannel = libraryViewModel::openChannel,
-                                        onOpen = viewModel::open,
-                                    )
-                                }
-                                else -> {
-                                    val history by app.library.history.collectAsStateWithLifecycle()
-                                    val settings by app.settings.state.collectAsStateWithLifecycle()
-                                    BackHandler { tab = Tab.HOME }
-                                    LibraryScreen(
-                                        favorites = favorites,
-                                        history = history,
-                                        settings = settings,
-                                        onOpen = viewModel::open,
-                                        onClearHistory = app.library::clearHistory,
-                                        onSkip = app.settings::setSkip,
-                                        onKeepHistory = app.settings::setKeepHistory,
-                                    )
+                                    tab == Tab.SUBSCRIPTIONS -> {
+                                        val subscriptionFeed by libraryViewModel.feed.collectAsStateWithLifecycle()
+                                        LaunchedEffect(subscriptions) { libraryViewModel.refresh(force = false) }
+                                        BackHandler { tab = Tab.HOME }
+                                        SubscriptionsScreen(
+                                            channels = subscriptions,
+                                            feed = subscriptionFeed,
+                                            onRefresh = { libraryViewModel.refresh(force = true) },
+                                            onChannel = libraryViewModel::openChannel,
+                                            onOpen = viewModel::open,
+                                        )
+                                    }
+                                    else -> {
+                                        val settings by app.settings.state.collectAsStateWithLifecycle()
+                                        BackHandler { tab = Tab.HOME }
+                                        LibraryScreen(
+                                            favorites = favorites,
+                                            history = history,
+                                            onOpen = viewModel::open,
+                                            onClearHistory = app.library::clearHistory,
+                                            onImport = { importOpen = true },
+                                        ) {
+                                            SettingsContent(
+                                                settings = settings,
+                                                onSkip = app.settings::setSkip,
+                                                onKeepHistory = app.settings::setKeepHistory,
+                                                onHideShorts = app.settings::setHideShorts,
+                                                onImport = { importOpen = true },
+                                                version = BuildConfig.VERSION_NAME,
+                                                update = update,
+                                                onCheckUpdate = app.updater::checkNow,
+                                                onUpdate = ::installUpdate,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
+                        val playing = current
+                        if (playing != null) {
+                            MiniPlayer(
+                                title = playing.mediaMetadata.title?.toString().orEmpty(),
+                                thumbnailUrl = playing.mediaMetadata.artworkUri?.toString(),
+                                playing = isPlaying,
+                                // Sans état : l'application a été relancée pendant que le son continuait.
+                                onExpand = { if (watch != null) viewModel.expand() else viewModel.open(playing.mediaId) },
+                                onToggle = { controller?.run { if (isPlaying) pause() else play() } },
+                                onClose = {
+                                    controller?.run { stop(); clearMediaItems() }
+                                    viewModel.close()
+                                },
+                            )
+                        }
+                        if (!wide) BottomBar(tab, ::select)
                     }
-                    val playing = current
-                    if (playing != null) {
-                        MiniPlayer(
-                            title = playing.mediaMetadata.title?.toString().orEmpty(),
-                            thumbnailUrl = playing.mediaMetadata.artworkUri?.toString(),
-                            playing = isPlaying,
-                            // Sans état : l'application a été relancée pendant que le son continuait.
-                            onExpand = { if (watch != null) viewModel.expand() else viewModel.open(playing.mediaId) },
-                            onToggle = { controller?.run { if (isPlaying) pause() else play() } },
-                            onClose = {
-                                controller?.run { stop(); clearMediaItems() }
-                                viewModel.close()
-                            },
-                        )
-                    }
-                    BottomBar(tab, onSelect = {
-                        libraryViewModel.closeChannel()
-                        tab = it
-                    })
                 }
             }
         }
+    }
+
+    @Composable
+    private fun Import(state: ImportState) {
+        if (!importOpen) return
+        ImportDialog(
+            state,
+            onRequest = { startActivity(Intent(Intent.ACTION_VIEW, Takeout.EXPORT_URL.toUri())) },
+            onChoose = { chooseImport.launch(arrayOf("*/*")) },
+            onClose = {
+                if (state != ImportState.Running) {
+                    importOpen = false
+                    libraryViewModel.dismissImport()
+                }
+            },
+        )
+    }
+
+    private fun installUpdate(release: Release) {
+        if (packageManager.canRequestPackageInstalls()) return app.updater.install(release)
+        Toast.makeText(this, R.string.update_permission, Toast.LENGTH_LONG).show()
+        startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri()))
     }
 
     private fun start(player: MediaController, request: PlaybackRequest) {

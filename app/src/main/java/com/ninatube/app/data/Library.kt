@@ -15,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -69,15 +70,58 @@ class Library(
 
     fun recordWatch(video: VideoItem) = write {
         put(video, contentValuesOf("watched_at" to now()))
-        execSQL(
-            "UPDATE video SET watched_at = NULL, position_ms = 0 WHERE watched_at IS NOT NULL AND url NOT IN " +
-                "(SELECT url FROM video WHERE watched_at IS NOT NULL ORDER BY watched_at DESC LIMIT $HISTORY_LIMIT)",
-        )
+        trimHistory()
     }
 
-    /** Sans effet si la vidéo n'est pas dans l'historique. */
-    fun savePosition(url: String, positionMs: Long) = write {
-        update("video", contentValuesOf("position_ms" to positionMs), "url = ? AND watched_at IS NOT NULL", arrayOf(url))
+    private fun SQLiteDatabase.trimHistory() = execSQL(
+        "UPDATE video SET watched_at = NULL, position_ms = 0 WHERE watched_at IS NOT NULL AND url NOT IN " +
+            "(SELECT url FROM video WHERE watched_at IS NOT NULL ORDER BY watched_at DESC LIMIT $HISTORY_LIMIT)",
+    )
+
+    /**
+     * Sans effet si la vidéo n'est pas dans l'historique. Appelé toutes les dix secondes : ne corrige
+     * que la vidéo concernée au lieu de relire toute la base.
+     */
+    fun savePosition(url: String, positionMs: Long) {
+        scope.launch {
+            val values = contentValuesOf("position_ms" to positionMs)
+            val db = helper.writableDatabase
+            if (db.update("video", values, "url = ? AND watched_at IS NOT NULL", arrayOf(url)) == 0) return@launch
+            fun List<VideoItem>.corrected() =
+                map { if (it.url == url) it.copy(progress = progress(positionMs, it.durationSeconds)) else it }
+            _favorites.update { it.corrected() }
+            _history.update { it.corrected() }
+        }
+    }
+
+    /** Ajoute un export YouTube sans rien effacer de ce qui est déjà enregistré ici. */
+    suspend fun import(data: TakeoutData) = withContext(dispatcher) {
+        val db = helper.writableDatabase
+        // Sans date exacte, les vidéos importées se rangent dans l'ordre, avant celles vues ici.
+        val oldest = db.rawQuery("SELECT MIN(watched_at) FROM video", null).use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else now()
+        }
+        db.transaction {
+            data.history.distinctBy { it.video.url }.take(HISTORY_LIMIT).forEachIndexed { index, watched ->
+                val at = watched.watchedAt ?: (oldest - (index + 1) * 1000L)
+                val values = values(watched.video).apply { put("watched_at", at) }
+                if (insertWithOnConflict("video", null, values, SQLiteDatabase.CONFLICT_IGNORE) == -1L) {
+                    execSQL("UPDATE video SET watched_at = MAX(COALESCE(watched_at, 0), ?) WHERE url = ?", arrayOf<Any>(at, watched.video.url))
+                }
+            }
+            data.subscriptions.forEach {
+                insertWithOnConflict("subscription", null, values(it), SQLiteDatabase.CONFLICT_IGNORE)
+            }
+            trimHistory()
+        }
+        publish(db)
+    }
+
+    /** Complète le nom et l'image d'une chaîne suivie : un export YouTube ne contient pas les images. */
+    fun updateChannel(channel: ChannelRef) {
+        if (_subscriptions.value.orEmpty().any { it.url == channel.url && it != channel }) {
+            write { update("subscription", values(channel), "url = ?", arrayOf(channel.url)) }
+        }
     }
 
     /** Où reprendre la vidéo ; 0 si elle est à peine commencée ou presque finie. */
@@ -96,22 +140,25 @@ class Library(
 
     fun setSubscribed(channel: ChannelRef, subscribed: Boolean) = write {
         if (subscribed) {
-            val values = contentValuesOf("url" to channel.url, "name" to channel.name, "avatar" to channel.avatarUrl)
-            insertWithOnConflict("subscription", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+            insertWithOnConflict("subscription", null, values(channel), SQLiteDatabase.CONFLICT_REPLACE)
         } else {
             delete("subscription", "url = ?", arrayOf(channel.url))
         }
     }
 
     private fun SQLiteDatabase.put(video: VideoItem, extra: ContentValues) {
-        val values = contentValuesOf(
-            "url" to video.url, "title" to video.title, "channel" to video.channel,
-            "channel_url" to video.channelUrl, "thumbnail" to video.thumbnailUrl,
-            "duration" to video.durationSeconds, "live" to if (video.isLive) 1 else 0,
-        )
-        values.putAll(extra)
+        val values = values(video).apply { putAll(extra) }
         if (insertWithOnConflict("video", null, values, SQLiteDatabase.CONFLICT_IGNORE) == -1L) set(video.url, values)
     }
+
+    private fun values(channel: ChannelRef) =
+        contentValuesOf("url" to channel.url, "name" to channel.name, "avatar" to channel.avatarUrl)
+
+    private fun values(video: VideoItem) = contentValuesOf(
+        "url" to video.url, "title" to video.title, "channel" to video.channel,
+        "channel_url" to video.channelUrl, "thumbnail" to video.thumbnailUrl,
+        "duration" to video.durationSeconds, "live" to if (video.isLive) 1 else 0,
+    )
 
     private fun SQLiteDatabase.set(url: String, values: ContentValues) =
         update("video", values, "url = ?", arrayOf(url))
@@ -123,12 +170,20 @@ class Library(
                 block()
                 delete("video", "favorite_at IS NULL AND watched_at IS NULL", null)
             }
-            _favorites.value = db.videos("favorite_at")
-            _history.value = db.videos("watched_at")
-            _subscriptions.value = db.rawQuery("SELECT url, name, avatar FROM subscription ORDER BY name COLLATE NOCASE", null)
-                .use { it.map { ChannelRef(getString(0), getString(1), getStringOrNull(2)) } }
+            publish(db)
         }
     }
+
+    private fun publish(db: SQLiteDatabase) {
+        _favorites.value = db.videos("favorite_at")
+        _history.value = db.videos("watched_at")
+        // En dernier : sa première valeur annonce que toute la bibliothèque est lue.
+        _subscriptions.value = db.rawQuery("SELECT url, name, avatar FROM subscription ORDER BY name COLLATE NOCASE", null)
+            .use { it.map { ChannelRef(getString(0), getString(1), getStringOrNull(2)) } }
+    }
+
+    private fun progress(positionMs: Long, durationSeconds: Long): Float? =
+        if (durationSeconds > 0 && positionMs > 0) (positionMs / 1000f / durationSeconds).coerceAtMost(1f) else null
 
     /** Vidéos dont la date [column] est renseignée, la plus récente d'abord. */
     private fun SQLiteDatabase.videos(column: String): List<VideoItem> = rawQuery(
@@ -148,9 +203,7 @@ class Library(
                 uploadedAt = null,
                 isLive = getInt(6) == 1,
                 channelUrl = getStringOrNull(3),
-                progress = if (duration > 0 && getLong(7) > 0) {
-                    (getLong(7) / 1000f / duration).coerceAtMost(1f)
-                } else null,
+                progress = progress(getLong(7), duration),
             )
         }
     }
@@ -158,6 +211,6 @@ class Library(
     private fun <T> Cursor.map(read: Cursor.() -> T): List<T> = buildList { while (moveToNext()) add(read()) }
 
     private companion object {
-        const val HISTORY_LIMIT = 500
+        const val HISTORY_LIMIT = 5000
     }
 }

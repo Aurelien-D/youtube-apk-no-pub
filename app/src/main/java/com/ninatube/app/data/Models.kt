@@ -26,6 +26,8 @@ interface PageToken
 
 /** Catégories de l'accueil. [id] est l'identifiant utilisé par NewPipeExtractor. */
 enum class Category(val id: String) {
+    /** Composé sur le téléphone, voir [PersonalFeed]. */
+    FOR_YOU(""),
     PODCASTS("trending_podcasts_episodes"),
     MUSIC("trending_music"),
     GAMING("trending_gaming"),

@@ -2,6 +2,7 @@ package com.ninatube.app
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,18 +28,25 @@ import coil3.decode.DataSource
 import coil3.intercept.Interceptor
 import coil3.request.SuccessResult
 import com.ninatube.app.data.ChannelRef
+import com.ninatube.app.data.Category
 import com.ninatube.app.data.Quality
+import com.ninatube.app.data.Release
 import com.ninatube.app.data.SettingsState
 import com.ninatube.app.data.Subtitle
+import com.ninatube.app.data.UpdateState
+import com.ninatube.app.data.VideoItem
 import com.ninatube.app.ui.BottomBar
 import com.ninatube.app.ui.BrowseScreen
 import com.ninatube.app.ui.ChannelScreen
+import com.ninatube.app.ui.ImportDialog
 import com.ninatube.app.ui.LibraryScreen
 import com.ninatube.app.ui.MiniPlayer
 import com.ninatube.app.ui.NinaTubeTheme
 import com.ninatube.app.ui.SettingsContent
+import com.ninatube.app.ui.SideBar
 import com.ninatube.app.ui.SubscriptionsScreen
 import com.ninatube.app.ui.Tab
+import com.ninatube.app.ui.UpdateBanner
 import com.ninatube.app.ui.WatchScreen
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -84,8 +92,13 @@ class ScreensTest {
     }
 
     @Composable
-    private fun Browse(feed: FeedState, onSubmit: (String) -> Unit = {}, modifier: Modifier = Modifier) =
-        BrowseScreen(feed, emptyList(), {}, onSubmit, {}, {}, {}, {}, {}, modifier)
+    private fun Browse(
+        feed: FeedState,
+        onSubmit: (String) -> Unit = {},
+        modifier: Modifier = Modifier,
+        unfinished: List<VideoItem> = emptyList(),
+    ) =
+        BrowseScreen(feed, unfinished, emptyList(), {}, onSubmit, {}, {}, {}, {}, {}, modifier)
 
     @Test
     fun `accueil avec mini-lecteur`() {
@@ -157,8 +170,8 @@ class ScreensTest {
             when (page) {
                 0 -> SubscriptionsScreen(channels, SubscriptionFeedState(videos), {}, {}, {})
                 1 -> ChannelScreen(ChannelState(channel, 1_260_000, videos, loading = false), true, {}, {}, {}, {}, {})
-                2 -> LibraryScreen(emptyList(), videos.map { it.copy(progress = 0.4f) }, SettingsState(), {}, {}, { _, _ -> }, {})
-                else -> SettingsContent(SettingsState(), { _, _ -> }, {})
+                2 -> LibraryScreen(emptyList(), videos.map { it.copy(progress = 0.4f) }, {}, {}, {}) {}
+                else -> Options()
             }
         }
         compose.onNodeWithText("Cuisine simple").assertIsDisplayed()
@@ -169,10 +182,72 @@ class ScreensTest {
         page = 2
         compose.onNodeWithText("Aucun favori", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Historique").performClick()
-        compose.onNodeWithText("Effacer l'historique").assertIsDisplayed()
+        compose.onNodeWithText("Effacer").assertIsDisplayed()
         save("historique")
         page = 3
         compose.onNodeWithText("Sponsors").assertIsDisplayed()
         save("reglages")
+    }
+
+    private val release = Release("0.4.0", "https://apk", 4_000_000)
+
+    @Composable
+    private fun Options() = SettingsContent(
+        SettingsState(), { _, _ -> }, {}, {}, {}, "0.3.0", UpdateState.Available(release), {}, {},
+    )
+
+    @Test
+    @Config(qualifiers = "fr-w1280dp-h800dp-land-notnight-mdpi")
+    fun `accueil sur tablette`() {
+        var updated: Release? = null
+        val videos = (0..8).map { item(it) }
+        show {
+            Row {
+                SideBar(Tab.HOME) {}
+                Column(Modifier.weight(1f)) {
+                    UpdateBanner(UpdateState.Available(release)) { updated = it }
+                    Browse(
+                        FeedState(category = Category.FOR_YOU, items = videos.drop(3)), modifier = Modifier.weight(1f),
+                        unfinished = videos.take(3).map { it.copy(progress = 0.4f) },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Reprendre la lecture").assertIsDisplayed()
+        save("tablette-accueil")
+        compose.onNodeWithText("Mettre à jour").performClick()
+        assertEquals(release, updated)
+    }
+
+    @Test
+    @Config(qualifiers = "fr-w1280dp-h800dp-land-notnight-mdpi")
+    fun `lecture sur tablette a l'horizontale`() = watchOnTablet("tablette-lecture")
+
+    @Test
+    @Config(qualifiers = "fr-w800dp-h1280dp-port-notnight-mdpi")
+    fun `lecture sur tablette a la verticale`() = watchOnTablet("tablette-verticale")
+
+    private fun watchOnTablet(name: String) {
+        val details = videoDetails()
+        show {
+            WatchScreen(
+                WatchState(details.url, details = details, quality = details.qualities[0]),
+                videoOnly = false, {}, {}, {}, {},
+                favorite = true, {}, subscribed = false, {}, {}, {}, {},
+            ) {}
+        }
+        compose.onNodeWithText("Vidéos similaires").assertIsDisplayed()
+        save(name)
+    }
+
+    @Test
+    fun `import explique pas a pas`() {
+        var chosen = false
+        var state by mutableStateOf<ImportState>(ImportState.Idle)
+        show { ImportDialog(state, {}, { chosen = true }, {}) }
+        compose.onNodeWithText("Choisir le fichier").performClick()
+        assertEquals(true, chosen)
+        state = ImportState.Done(1240, 37)
+        compose.onNodeWithText("1240 vidéos", substring = true).assertIsDisplayed()
     }
 }

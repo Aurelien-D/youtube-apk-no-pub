@@ -11,9 +11,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,7 +41,7 @@ import coil3.compose.AsyncImage
 import com.ninatube.app.R
 import com.ninatube.app.data.VideoItem
 
-/** Liste de grandes vignettes, qui demande la suite en approchant de la fin. */
+/** Grandes vignettes, sur une colonne au téléphone et plusieurs sur tablette ; demande la suite en approchant de la fin. */
 @Composable
 fun VideoFeed(
     items: List<VideoItem>,
@@ -48,7 +51,7 @@ fun VideoFeed(
     onLoadMore: () -> Unit = {},
     header: (@Composable () -> Unit)? = null,
 ) {
-    val list = rememberLazyListState()
+    val list = rememberLazyGridState()
     val nearEnd by remember {
         derivedStateOf {
             val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -56,10 +59,11 @@ fun VideoFeed(
         }
     }
     LaunchedEffect(nearEnd, items.size) { if (nearEnd) onLoadMore() }
-    LazyColumn(modifier.fillMaxSize(), list) {
-        if (header != null) item { header() }
+    val fullWidth: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+    LazyVerticalGrid(GridCells.Adaptive(280.dp), modifier.fillMaxSize(), list) {
+        if (header != null) item(span = fullWidth) { header() }
         items(items, key = VideoItem::url) { VideoCard(it, onClick = { onOpen(it) }) }
-        if (loadingMore) item { Loading() }
+        if (loadingMore) item(span = fullWidth) { Loading() }
     }
 }
 
@@ -76,6 +80,21 @@ fun VideoCard(item: VideoItem, onClick: () -> Unit, modifier: Modifier = Modifie
             overflow = TextOverflow.Ellipsis,
         )
         Subtitle(item)
+    }
+}
+
+/** Petite vignette, pour les rangées qui défilent sur le côté. */
+@Composable
+fun VideoTile(item: VideoItem, onClick: () -> Unit) {
+    Column(Modifier.width(196.dp).clickable(onClick = onClick).padding(8.dp)) {
+        Thumbnail(item, Modifier.fillMaxWidth())
+        Text(
+            item.title,
+            Modifier.padding(top = 6.dp),
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

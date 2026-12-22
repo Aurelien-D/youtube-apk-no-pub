@@ -2,6 +2,7 @@ package com.ninatube.app
 
 import androidx.test.core.app.ApplicationProvider
 import com.ninatube.app.data.Library
+import com.ninatube.app.data.PersonalFeed
 import com.ninatube.app.data.Segment
 import com.ninatube.app.data.SegmentCategory
 import com.ninatube.app.data.Settings
@@ -43,7 +44,7 @@ class MainViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     private fun viewModel(maxHeight: Int = 1080) = MainViewModel(
-        repository, library, settings,
+        repository, library, PersonalFeed(repository, library), settings,
         { _, categories -> if (SegmentCategory.SPONSOR in categories) sponsor else emptyList() },
     ) { maxHeight }
 

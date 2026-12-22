@@ -7,7 +7,14 @@ le lecteur officiel qui les insère. Aucun compte ni clé d'API n'est nécessair
 
 ## Fonctions
 
-- Recherche avec suggestions, et accueil par catégories (podcasts, musique, jeux vidéo, directs, bandes-annonces)
+- Accueil « Pour vous » : vidéos à reprendre et nouveautés des chaînes suivies ou souvent regardées
+- Import de l'historique et des abonnements YouTube
+- Présentation adaptée aux tablettes
+- Mise à jour depuis l'application, sans réinstaller ni perdre ses données
+- Shorts masqués (réglable)
+- Gestes sur la vidéo : toucher deux fois à gauche ou à droite pour reculer ou avancer, rester appuyé pour la
+  vitesse x2, glisser en plein écran pour la luminosité (à gauche) et le volume (à droite)
+- Recherche avec suggestions, et catégories (podcasts, musique, jeux vidéo, directs, bandes-annonces)
 - Choix de la qualité (1080p par défaut en Wi-Fi, 720p en données mobiles)
 - Son en arrière-plan et écran éteint, avec commandes dans la notification
 - Abonnements à des chaînes, avec leurs dernières vidéos réunies sur une page
@@ -20,10 +27,18 @@ le lecteur officiel qui les insère. Aucun compte ni clé d'API n'est nécessair
 ## Installer
 
 Android 8.0 ou plus récent. Le dernier APK est dans les
-[versions du dépôt](https://github.com/Aurelien-D/youtube-apk-no-pub/releases/latest). Ouvrir l'APK sur le téléphone et autoriser l'installation depuis cette source.
+[versions du dépôt](https://github.com/Aurelien-D/youtube-apk-no-pub/releases/latest).
+Ouvrir l'APK sur le téléphone et autoriser l'installation depuis cette source. Les versions suivantes sont proposées
+dans l'application. Cela demande que le dépôt soit public : un dépôt privé répond « introuvable » au téléphone.
 
 Pour ouvrir les liens YouTube directement : Paramètres > Applications > Nina Tube > Ouvrir par défaut >
 Ajouter un lien.
+
+## Retrouver son historique YouTube
+
+Dans l'application : Bibliothèque > roue dentée > « Importer depuis YouTube ». Google prépare un fichier
+([Google Takeout](https://takeout.google.com/takeout/custom/youtube)), que l'application lit sur l'appareil. Le ZIP
+s'importe tel quel ; un deuxième import complète le premier sans rien effacer.
 
 ## Compiler
 
@@ -45,7 +60,8 @@ version, augmenter `versionName` et `versionCode` ; sinon, l'APK de la version a
 ## Vie privée
 
 Abonnements, favoris et historique sont enregistrés sur le téléphone, et dans sa sauvegarde Android si elle est
-activée. Pour sauter les sponsors, l'application interroge [SponsorBlock](https://sponsor.ajay.app) en n'envoyant que
+activée. L'historique importé n'est envoyé nulle part, et « Pour vous » est
+composé sur le téléphone. Pour sauter les sponsors, l'application interroge [SponsorBlock](https://sponsor.ajay.app) en n'envoyant que
 le début de l'empreinte de la vidéo, ce qui ne permet pas de savoir laquelle est regardée. Désactiver tous les
 passages à sauter dans les réglages supprime ces requêtes.
 
@@ -59,7 +75,6 @@ YouTube change régulièrement son fonctionnement. Le correctif est presque touj
 
 - Lire YouTube hors de ses applications officielles est contraire à ses conditions d'utilisation.
 - Les données de SponsorBlock sont sous licence CC BY-NC-SA 4.0 : usage non commercial, avec mention de la source.
-- NewPipeExtractor est sous licence GPL v3 : si l'application est diffusée, son code source doit l'être aussi,
-  sous la même licence.
-- `app/debug.keystore` est une clé de développement sans valeur secrète. Elle permet à chaque nouvel APK de
-  mettre à jour le précédent. La remplacer par une clé privée avant toute diffusion.
+- Nina Tube est sous [licence GPL v3](LICENSE), comme NewPipeExtractor dont elle dépend.
+- `app/debug.keystore` est une clé de développement, lisible par tous. Elle permet à chaque nouvel APK de mettre à
+  jour le précédent, mais ne prouve pas son origine : n'installer que les APK de ce dépôt.

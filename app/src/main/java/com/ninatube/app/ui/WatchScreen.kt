@@ -1,19 +1,22 @@
 package com.ninatube.app.ui
 
-import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AssistChip
@@ -41,10 +44,6 @@ import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.ninatube.app.R
 import com.ninatube.app.WatchState
@@ -75,42 +74,55 @@ fun WatchScreen(
     modifier: Modifier = Modifier,
     player: @Composable (Modifier) -> Unit,
 ) {
-    Column(modifier.fillMaxSize()) {
-        // Même emplacement dans les deux cas, pour ne pas recréer la surface vidéo.
-        val frame = if (videoOnly) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-        Box(frame.background(Color.Black), Alignment.Center) {
-            when {
-                state.error != null -> Surface(color = Color.Transparent, contentColor = Color.White) {
-                    Message(stringResource(state.error), onRetry)
-                }
-                state.details == null -> Loading()
-                else -> player(Modifier.fillMaxSize())
-            }
-            if (!videoOnly) {
-                IconButton(onBack, Modifier.align(Alignment.TopStart)) {
-                    Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back), tint = Color.White)
-                }
-            }
-        }
-        if (!videoOnly) {
-            LazyColumn(Modifier.fillMaxSize()) {
-                item {
-                    Header(state, onShare, onQuality, onSubtitle, favorite, onFavorite, subscribed, onSubscribe, onChannel)
-                }
-                val related = state.details?.related.orEmpty()
-                if (related.isNotEmpty()) {
-                    item {
-                        Text(
-                            stringResource(R.string.related),
-                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        // Tablette à l'horizontale : les vidéos similaires passent à droite.
+        val twoPanes = !videoOnly && maxWidth >= 840.dp
+        Row(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                // Même emplacement dans tous les cas, pour ne pas recréer la surface vidéo.
+                val frame = if (videoOnly) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                Box(frame.background(Color.Black), Alignment.Center) {
+                    when {
+                        state.error != null -> Surface(color = Color.Transparent, contentColor = Color.White) {
+                            Message(stringResource(state.error), onRetry)
+                        }
+                        state.details == null -> Loading()
+                        else -> player(Modifier.fillMaxSize())
                     }
-                    items(related) { VideoRow(it, onClick = { onOpen(it) }) }
+                    if (!videoOnly) {
+                        IconButton(onBack, Modifier.align(Alignment.TopStart)) {
+                            Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back), tint = Color.White)
+                        }
+                    }
+                }
+                if (!videoOnly) {
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        item {
+                            Header(
+                                state, onShare, onQuality, onSubtitle, favorite, onFavorite,
+                                subscribed, onSubscribe, onChannel,
+                            )
+                        }
+                        if (!twoPanes) related(state, onOpen)
+                    }
                 }
             }
+            if (twoPanes) LazyColumn(Modifier.width(380.dp).fillMaxHeight()) { related(state, onOpen) }
         }
     }
+}
+
+private fun LazyListScope.related(state: WatchState, onOpen: (VideoItem) -> Unit) {
+    val videos = state.details?.related.orEmpty()
+    if (videos.isEmpty()) return
+    item {
+        Text(
+            stringResource(R.string.related),
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.titleMedium,
+        )
+    }
+    items(videos) { VideoRow(it, onClick = { onOpen(it) }) }
 }
 
 @Composable
@@ -224,34 +236,6 @@ private fun Description(details: VideoDetails) {
             overflow = TextOverflow.Ellipsis,
         )
     }
-}
-
-@OptIn(UnstableApi::class)
-@Composable
-fun VideoSurface(
-    player: Player?,
-    controls: Boolean,
-    fullscreen: Boolean,
-    onFullscreen: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    AndroidView(
-        factory = { context ->
-            PlayerView(context).apply {
-                setShowPreviousButton(false)
-                setShowNextButton(false)
-                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-            }
-        },
-        modifier = modifier,
-        onRelease = { it.player = null },
-        update = {
-            it.player = player
-            it.useController = controls
-            it.setFullscreenButtonClickListener(onFullscreen)
-            it.setFullscreenButtonState(fullscreen)
-        },
-    )
 }
 
 @Composable
