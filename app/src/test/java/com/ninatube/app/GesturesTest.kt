@@ -2,6 +2,7 @@ package com.ninatube.app
 
 import android.os.Looper
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
@@ -28,6 +29,7 @@ class GesturesTest {
         override fun jump(forward: Boolean) { calls += if (forward) "avance" else "recule" }
         override fun fast(enabled: Boolean) { calls += if (enabled) "vite" else "normal" }
         override fun volume(change: Float) { volume += change }
+        override fun fill(enabled: Boolean) { calls += if (enabled) "remplir" else "entière" }
         override fun brightness(change: Float) { calls += "luminosité" }
     })
     private var downAt = 0L
@@ -73,9 +75,45 @@ class GesturesTest {
         }
         slide()
         assertEquals(0f, volume)
-        gestures.slideEnabled = true
+        gestures.fullscreen = true
         slide()
         assertTrue("$volume", volume in 0.3f..0.45f)
         assertEquals(emptyList<String>(), calls)
+    }
+
+    /** Deux doigts, écartés de [from] puis de [to] pixels. */
+    private fun pinch(from: Float, to: Float) {
+        fun send(action: Int, spread: Float, pointers: Int = 2) {
+            if (action == MotionEvent.ACTION_DOWN) downAt = SystemClock.uptimeMillis()
+            val properties = Array(pointers) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+            val coords = Array(pointers) {
+                MotionEvent.PointerCoords().apply { x = 450f + if (it == 0) -spread / 2 else spread / 2; y = 250f; pressure = 1f; size = 1f }
+            }
+            val event = MotionEvent.obtain(
+                downAt, SystemClock.uptimeMillis(), action, pointers, properties, coords, 0, 0, 1f, 1f, 0, 0,
+                InputDevice.SOURCE_TOUCHSCREEN, 0,
+            )
+            gestures.onTouch(view, event)
+            event.recycle()
+            idle(20)
+        }
+        val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        send(MotionEvent.ACTION_DOWN, from, pointers = 1)
+        send(MotionEvent.ACTION_POINTER_DOWN or second, from)
+        (1..10).forEach { send(MotionEvent.ACTION_MOVE, from + (to - from) * it / 10) }
+        send(MotionEvent.ACTION_POINTER_UP or second, to)
+        send(MotionEvent.ACTION_UP, to, pointers = 1)
+        idle(500)
+    }
+
+    @Test
+    fun `ecarter deux doigts remplit l'ecran, les rapprocher montre l'image entiere`() {
+        pinch(200f, 700f)
+        assertEquals("hors plein écran, sans effet", emptyList<String>(), calls)
+        gestures.fullscreen = true
+        pinch(200f, 700f)
+        pinch(700f, 200f)
+        assertEquals(listOf("remplir", "entière"), calls)
+        assertEquals(0f, volume)
     }
 }

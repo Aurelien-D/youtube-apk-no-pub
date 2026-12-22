@@ -7,6 +7,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -17,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +29,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.ninatube.app.R
 import com.ninatube.app.playback.GestureActions
@@ -50,6 +53,8 @@ fun VideoSurface(
     // Le texte change à chaque geste ; le compteur relance l'effacement même si le texte est identique.
     var hint by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var hintCount by remember { mutableStateOf(0) }
+    // Choix gardé d'une vidéo à l'autre, tant que l'écran de lecture reste ouvert.
+    var fill by rememberSaveable { mutableStateOf(false) }
 
     fun show(text: String) {
         hint = text to ++hintCount
@@ -100,6 +105,11 @@ fun VideoSurface(
                         }
                     }
 
+                    override fun fill(enabled: Boolean) {
+                        if (fill != enabled) show(context.getString(if (enabled) R.string.fill_screen else R.string.whole_picture))
+                        fill = enabled
+                    }
+
                     override fun volume(change: Float) {
                         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                         val system = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -123,6 +133,8 @@ fun VideoSurface(
                 view.tag = gestures
                 view
             },
+            // Sans quoi la vue prendrait la taille de l'image, collée en haut à gauche.
+            modifier = Modifier.fillMaxSize(),
             onRelease = {
                 it.player = null
                 // Rend à l'appareil sa luminosité habituelle.
@@ -135,7 +147,9 @@ fun VideoSurface(
                 it.useController = controls
                 it.setFullscreenButtonClickListener(onFullscreen)
                 it.setFullscreenButtonState(fullscreen)
-                (it.tag as PlayerGestures).slideEnabled = fullscreen
+                (it.tag as PlayerGestures).fullscreen = fullscreen
+                it.resizeMode =
+                    if (fullscreen && fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
             },
         )
         hint?.let { (text, _) ->

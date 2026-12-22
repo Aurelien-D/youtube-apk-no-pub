@@ -64,6 +64,8 @@
     <string name="empty_for_you">Abonnez-vous à des chaînes, ou importez votre historique YouTube depuis la Bibliothèque : leurs nouvelles vidéos arriveront ici.</string>
     <string name="hide_shorts">Masquer les Shorts</string>
     <string name="faster">Vitesse x2</string>
+    <string name="fill_screen">Écran rempli</string>
+    <string name="whole_picture">Image entière</string>
     <string name="volume">Volume %1$d %%</string>
     <string name="brightness">Luminosité %1$d %%</string>
     <string name="import_title">Importer depuis YouTube</string>

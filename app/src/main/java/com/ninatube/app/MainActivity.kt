@@ -50,6 +50,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.ninatube.app.data.Category
@@ -99,6 +100,8 @@ class MainActivity : ComponentActivity() {
     private var controller by mutableStateOf<MediaController?>(null)
     private var isPlaying by mutableStateOf(false)
     private var current by mutableStateOf<MediaItem?>(null)
+    /** Vidéo plus haute que large, filmée au téléphone. */
+    private var vertical by mutableStateOf(false)
     private var inPictureInPicture by mutableStateOf(false)
 
     private val playerListener = object : Player.Listener {
@@ -110,6 +113,11 @@ class MainActivity : ComponentActivity() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             current = mediaItem
+        }
+
+        override fun onVideoSizeChanged(size: VideoSize) {
+            // Taille nulle entre deux vidéos ou deux qualités : on attend la vraie.
+            if (size.height > 0) vertical = size.height > size.width * size.pixelWidthHeightRatio
         }
 
         override fun onPlayerError(error: PlaybackException) = viewModel.onPlaybackError()
@@ -142,6 +150,7 @@ class MainActivity : ComponentActivity() {
             connected.addListener(playerListener)
             playerListener.onIsPlayingChanged(connected.isPlaying)
             current = connected.currentMediaItem
+            playerListener.onVideoSizeChanged(connected.videoSize)
             controller = connected
         }
     }
@@ -199,9 +208,14 @@ class MainActivity : ComponentActivity() {
 
         fun setFullscreen(enabled: Boolean) {
             fullscreenRequested = enabled
-            if (phone) {
-                requestedOrientation = if (enabled) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (phone && !enabled) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+
+        // Suit aussi le format quand on ne le découvre qu'une fois en plein écran.
+        LaunchedEffect(fullscreenRequested, vertical) {
+            if (fullscreenRequested && phone) {
+                requestedOrientation = if (vertical) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             }
         }
 
