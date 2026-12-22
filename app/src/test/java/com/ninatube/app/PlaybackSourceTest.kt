@@ -6,8 +6,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.test.core.app.ApplicationProvider
 import com.ninatube.app.data.PlayableSource
+import com.ninatube.app.data.Segment
 import com.ninatube.app.data.Track
+import com.ninatube.app.playback.PlaybackSpec
 import com.ninatube.app.playback.YouTubeDataSource
 import com.ninatube.app.playback.YouTubeMediaSourceFactory
 import org.junit.Assert.assertEquals
@@ -46,13 +49,17 @@ class PlaybackSourceTest {
             PlayableSource.Hls("https://h"),
             PlayableSource.Tracks(Track("v", "<MPD/>"), Track("a", null)),
             PlayableSource.Tracks(Track("v"), null),
-        ).forEach { assertEquals(it, PlayableSource.fromBundle(it.toBundle())) }
-        assertNull(PlayableSource.fromBundle(null))
+        ).forEach {
+            val spec = PlaybackSpec(it, "/tmp/a.ttml", listOf(Segment(0, 5_000), Segment(9_000, 12_000)))
+            assertEquals(spec, PlaybackSpec.fromBundle(spec.toBundle()))
+            assertEquals(PlaybackSpec(it), PlaybackSpec.fromBundle(PlaybackSpec(it).toBundle()))
+        }
+        assertNull(PlaybackSpec.fromBundle(null))
     }
 
     @Test
     fun `image et son separes sont fusionnes`() {
-        fun create(source: PlayableSource) = YouTubeMediaSourceFactory().createMediaSource(
+        fun create(source: PlayableSource) = YouTubeMediaSourceFactory(ApplicationProvider.getApplicationContext()).createMediaSource(
             MediaItem.Builder().setMediaId("id")
                 .setRequestMetadata(MediaItem.RequestMetadata.Builder().setExtras(source.toBundle()).build()).build(),
         )

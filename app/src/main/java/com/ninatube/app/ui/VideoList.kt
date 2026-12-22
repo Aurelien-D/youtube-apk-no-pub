@@ -11,12 +11,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +37,31 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.ninatube.app.R
 import com.ninatube.app.data.VideoItem
+
+/** Liste de grandes vignettes, qui demande la suite en approchant de la fin. */
+@Composable
+fun VideoFeed(
+    items: List<VideoItem>,
+    onOpen: (VideoItem) -> Unit,
+    modifier: Modifier = Modifier,
+    loadingMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
+    header: (@Composable () -> Unit)? = null,
+) {
+    val list = rememberLazyListState()
+    val nearEnd by remember {
+        derivedStateOf {
+            val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            last >= list.layoutInfo.totalItemsCount - 5
+        }
+    }
+    LaunchedEffect(nearEnd, items.size) { if (nearEnd) onLoadMore() }
+    LazyColumn(modifier.fillMaxSize(), list) {
+        if (header != null) item { header() }
+        items(items, key = VideoItem::url) { VideoCard(it, onClick = { onOpen(it) }) }
+        if (loadingMore) item { Loading() }
+    }
+}
 
 /** Grande vignette, pour l'accueil et la recherche. */
 @Composable
@@ -100,6 +133,13 @@ private fun Thumbnail(item: VideoItem, modifier: Modifier) {
                     .padding(horizontal = 5.dp, vertical = 1.dp),
                 color = Color.White,
                 style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        if (item.progress != null) {
+            LinearProgressIndicator(
+                progress = { item.progress },
+                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth(),
+                drawStopIndicator = {},
             )
         }
     }

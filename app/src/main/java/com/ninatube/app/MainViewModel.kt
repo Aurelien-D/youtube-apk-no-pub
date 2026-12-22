@@ -5,19 +5,30 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ninatube.app.data.Category
+import com.ninatube.app.data.Library
 import com.ninatube.app.data.PageToken
 import com.ninatube.app.data.Quality
+import com.ninatube.app.data.Segment
+import com.ninatube.app.data.SegmentSource
+import com.ninatube.app.data.Settings
 import com.ninatube.app.data.StreamSelector
+import com.ninatube.app.data.Subtitle
 import com.ninatube.app.data.VideoDetails
 import com.ninatube.app.data.VideoItem
 import com.ninatube.app.data.VideoPage
 import com.ninatube.app.data.VideoRepository
 import com.ninatube.app.data.YouTubeLinks
+import com.ninatube.app.playback.PlaybackSpec
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -39,6 +50,7 @@ data class WatchState(
     val preview: VideoItem? = null,
     val details: VideoDetails? = null,
     val quality: Quality? = null,
+    val subtitle: Subtitle? = null,
     /** Faux quand la vidéo est réduite dans le mini-lecteur. */
     val expanded: Boolean = true,
     @StringRes val error: Int? = null,
@@ -47,10 +59,19 @@ data class WatchState(
 }
 
 /** Ordre de lecture à transmettre une seule fois au lecteur, identifié par [serial]. */
-data class PlaybackRequest(val serial: Int, val details: VideoDetails, val quality: Quality)
+data class PlaybackRequest(
+    val serial: Int,
+    val details: VideoDetails,
+    val spec: PlaybackSpec,
+    /** Où commencer si la vidéo n'est pas déjà en cours de lecture. */
+    val startMs: Long,
+)
 
 class MainViewModel(
     private val repository: VideoRepository,
+    private val library: Library,
+    private val settings: Settings,
+    private val segmentSource: SegmentSource,
     /** Hauteur d'image maximale choisie par défaut, selon le réseau du moment. */
     private val defaultMaxHeight: () -> Int,
 ) : ViewModel() {
@@ -67,9 +88,18 @@ class MainViewModel(
     private val _suggestions = MutableStateFlow<List<String>>(emptyList())
     val suggestions: StateFlow<List<String>> = _suggestions.asStateFlow()
 
+    private val _messages = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    /** Textes brefs à afficher une fois. */
+    val messages: SharedFlow<Int> = _messages.asSharedFlow()
+
+    private var segments = emptyList<Segment>()
+    private var subtitlePath: String? = null
+    private var startMs = 0L
+
     private var feedJob: Job? = null
     private var watchJob: Job? = null
     private var suggestionJob: Job? = null
+    private var subtitleJob: Job? = null
     private var consumedSerial = 0
 
     init {
@@ -144,9 +174,18 @@ class MainViewModel(
     }
 
     fun selectQuality(quality: Quality) {
-        val details = _watch.value?.details ?: return
         _watch.update { it?.copy(quality = quality) }
-        play(details, quality)
+        play()
+    }
+
+    /** Null désactive les sous-titres. Le choix vaut aussi pour les vidéos suivantes. */
+    fun selectSubtitle(subtitle: Subtitle?) {
+        settings.setSubtitleLanguage(subtitle?.language)
+        subtitleJob?.cancel()
+        subtitleJob = viewModelScope.launch {
+            loadSubtitle(subtitle)
+            play()
+        }
     }
 
     fun onPlaybackError() = _watch.update { it?.copy(error = R.string.error_playback) }
@@ -157,6 +196,7 @@ class MainViewModel(
 
     fun close() {
         watchJob?.cancel()
+        subtitleJob?.cancel()
         _watch.value = null
         _playback.value = null
     }
@@ -170,21 +210,46 @@ class MainViewModel(
 
     private fun load(state: WatchState, preferredQuality: String? = null) {
         watchJob?.cancel()
+        subtitleJob?.cancel()
         _watch.value = state
         watchJob = viewModelScope.launch {
-            attempt({ repository.details(state.url) }, { details ->
-                val quality = details.qualities.firstOrNull { it.label == preferredQuality }
-                    ?: StreamSelector.default(details.qualities, defaultMaxHeight())
-                _watch.update { it?.copy(details = details, quality = quality) }
-                play(details, quality)
-            }, { error ->
+            val skippable = async { segmentSource.segments(state.url, settings.state.value.skip) }
+            attempt({ repository.details(state.url) }, { details -> prepare(details, preferredQuality, skippable) }, { error ->
+                skippable.cancel()
                 _watch.update { it?.copy(error = errorMessage(error)) }
             })
         }
     }
 
-    private fun play(details: VideoDetails, quality: Quality) {
-        _playback.update { PlaybackRequest((it?.serial ?: consumedSerial) + 1, details, quality) }
+    private suspend fun prepare(details: VideoDetails, preferredQuality: String?, skippable: Deferred<List<Segment>>) {
+        val quality = details.qualities.firstOrNull { it.label == preferredQuality }
+            ?: StreamSelector.default(details.qualities, defaultMaxHeight())
+        startMs = if (details.isLive) 0 else library.resumePosition(details.url)
+        if (settings.state.value.keepHistory) library.recordWatch(details.toItem())
+        segments = skippable.await()
+        val language = settings.state.value.subtitleLanguage
+        loadSubtitle(details.subtitles.firstOrNull { language != null && it.language == language })
+        _watch.update { it?.copy(details = details, quality = quality) }
+        play()
+    }
+
+    /** Un échec est signalé mais n'empêche pas de regarder la vidéo. */
+    private suspend fun loadSubtitle(subtitle: Subtitle?) {
+        subtitlePath = null
+        _watch.update { it?.copy(subtitle = null) }
+        if (subtitle == null) return
+        attempt({ repository.subtitleFile(subtitle) }, { file ->
+            subtitlePath = file.path
+            _watch.update { it?.copy(subtitle = subtitle) }
+        }, { _messages.tryEmit(R.string.error_subtitles) })
+    }
+
+    private fun play() {
+        val state = _watch.value ?: return
+        val details = state.details ?: return
+        val quality = state.quality ?: return
+        val spec = PlaybackSpec(quality.source, subtitlePath, segments)
+        _playback.update { PlaybackRequest((it?.serial ?: consumedSerial) + 1, details, spec, startMs) }
     }
 
     private fun loadFeed(initial: FeedState, request: suspend () -> VideoPage) {
@@ -199,15 +264,21 @@ class MainViewModel(
         }
     }
 
-    private suspend fun <T> attempt(block: suspend () -> T, onSuccess: (T) -> Unit, onError: (Throwable) -> Unit) {
-        val result = try {
-            block()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w("NinaTube", "Requête YouTube en échec", e)
-            return onError(e)
-        }
-        onSuccess(result)
+}
+
+/** Exécute une requête et signale son échec, sans masquer l'annulation de la coroutine. */
+internal suspend fun <T> attempt(
+    block: suspend () -> T,
+    onSuccess: suspend (T) -> Unit,
+    onError: suspend (Throwable) -> Unit,
+) {
+    val result = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("NinaTube", "Requête YouTube en échec", e)
+        return onError(e)
     }
+    onSuccess(result)
 }

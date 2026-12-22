@@ -6,17 +6,24 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.ninatube.app.data.Library
 import com.ninatube.app.data.OkHttpDownloader
+import com.ninatube.app.data.Settings
+import com.ninatube.app.data.SponsorBlock
 import com.ninatube.app.data.YouTubeRepository
 import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class NinaTubeApp : Application(), SingletonImageLoader.Factory {
-    val repository by lazy { YouTubeRepository() }
+    val repository by lazy { YouTubeRepository(File(cacheDir, "subtitles")) }
+    val library by lazy { Library(this) }
+    val settings by lazy { Settings(this) }
+    val sponsorBlock by lazy { SponsorBlock(httpClient) }
 
     private val httpClient by lazy {
         OkHttpClient.Builder().readTimeout(30, TimeUnit.SECONDS).build()

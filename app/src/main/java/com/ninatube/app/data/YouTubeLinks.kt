@@ -11,8 +11,11 @@ object YouTubeLinks {
 
     /** L'adresse canonique de la première vidéo trouvée, ou null. */
     fun findVideo(text: String?): String? =
+        videoIdOf(text)?.let { "https://www.youtube.com/watch?v=$it" }
+
+    /** L'identifiant de la première vidéo trouvée, ou null. */
+    fun videoIdOf(text: String?): String? =
         text?.let { urlPattern.findAll(it).firstNotNullOfOrNull { match -> videoId(match.value) } }
-            ?.let { "https://www.youtube.com/watch?v=$it" }
 
     /** Vrai si le texte contient une adresse YouTube, même si ce n'est pas une vidéo. */
     fun isYouTubeLink(text: String): Boolean = urlPattern.containsMatchIn(text)

@@ -18,6 +18,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -27,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,9 +50,14 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.ninatube.app.data.YouTubeLinks
 import com.ninatube.app.playback.PlaybackService
+import com.ninatube.app.ui.BottomBar
 import com.ninatube.app.ui.BrowseScreen
+import com.ninatube.app.ui.ChannelScreen
+import com.ninatube.app.ui.LibraryScreen
 import com.ninatube.app.ui.MiniPlayer
 import com.ninatube.app.ui.NinaTubeTheme
+import com.ninatube.app.ui.SubscriptionsScreen
+import com.ninatube.app.ui.Tab
 import com.ninatube.app.ui.VideoSurface
 import com.ninatube.app.ui.WatchScreen
 import kotlinx.coroutines.guava.await
@@ -59,9 +66,15 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels {
         viewModelFactory {
-            initializer { MainViewModel((application as NinaTubeApp).repository, ::defaultMaxHeight) }
+            initializer {
+                MainViewModel(app.repository, app.library, app.settings, app.sponsorBlock, ::defaultMaxHeight)
+            }
         }
     }
+    private val libraryViewModel: LibraryViewModel by viewModels {
+        viewModelFactory { initializer { LibraryViewModel(app.repository, app.library) } }
+    }
+    private val app get() = application as NinaTubeApp
 
     private var controller by mutableStateOf<MediaController?>(null)
     private var isPlaying by mutableStateOf(false)
@@ -132,6 +145,16 @@ class MainActivity : ComponentActivity() {
         val feed by viewModel.feed.collectAsStateWithLifecycle()
         val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
         val request by viewModel.playback.collectAsStateWithLifecycle()
+        val favorites by app.library.favorites.collectAsStateWithLifecycle()
+        val subscriptions by app.library.subscriptions.collectAsStateWithLifecycle()
+        val channel by libraryViewModel.channel.collectAsStateWithLifecycle()
+        var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+        // Garde la position dans les listes pendant qu'on regarde une vidéo ou change d'onglet.
+        val saved = rememberSaveableStateHolder()
+
+        LaunchedEffect(Unit) {
+            viewModel.messages.collect { Toast.makeText(this@MainActivity, it, Toast.LENGTH_LONG).show() }
+        }
 
         LaunchedEffect(controller, request) {
             val player = controller ?: return@LaunchedEffect
@@ -175,6 +198,17 @@ class MainActivity : ComponentActivity() {
                     onBack = viewModel::collapse,
                     onShare = { share(expanded.url, expanded.title) },
                     onQuality = viewModel::selectQuality,
+                    onSubtitle = viewModel::selectSubtitle,
+                    favorite = favorites.any { it.url == expanded.details?.url },
+                    onFavorite = { favorite -> expanded.details?.let { app.library.setFavorite(it.toItem(), favorite) } },
+                    subscribed = subscriptions.orEmpty().any { it.url == expanded.details?.channelRef?.url },
+                    onSubscribe = { on -> expanded.details?.channelRef?.let { app.library.setSubscribed(it, on) } },
+                    onChannel = {
+                        expanded.details?.channelRef?.let {
+                            libraryViewModel.openChannel(it)
+                            viewModel.collapse()
+                        }
+                    },
                     onOpen = viewModel::open,
                     onRetry = viewModel::retryWatch,
                     modifier = if (videoOnly) Modifier.background(Color.Black) else Modifier.safeDrawingPadding(),
@@ -183,18 +217,62 @@ class MainActivity : ComponentActivity() {
                 }
             } else {
                 Column(Modifier.safeDrawingPadding()) {
-                    BrowseScreen(
-                        feed = feed,
-                        suggestions = suggestions,
-                        onQueryChange = viewModel::onQueryChanged,
-                        onSubmit = viewModel::submit,
-                        onDismissSuggestions = viewModel::clearSuggestions,
-                        onCategory = viewModel::showCategory,
-                        onOpen = viewModel::open,
-                        onLoadMore = viewModel::loadMore,
-                        onRetry = viewModel::retryFeed,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Box(Modifier.weight(1f)) {
+                        val openChannel = channel
+                        saved.SaveableStateProvider(openChannel?.ref?.url ?: tab.name) {
+                            when {
+                                openChannel != null -> {
+                                    BackHandler(onBack = libraryViewModel::closeChannel)
+                                    ChannelScreen(
+                                        state = openChannel,
+                                        subscribed = subscriptions.orEmpty().any { it.url == openChannel.ref.url },
+                                        onSubscribe = { app.library.setSubscribed(openChannel.ref, it) },
+                                        onBack = libraryViewModel::closeChannel,
+                                        onOpen = viewModel::open,
+                                        onLoadMore = libraryViewModel::loadMoreOfChannel,
+                                        onRetry = { libraryViewModel.openChannel(openChannel.ref) },
+                                    )
+                                }
+                                tab == Tab.HOME -> BrowseScreen(
+                                    feed = feed,
+                                    suggestions = suggestions,
+                                    onQueryChange = viewModel::onQueryChanged,
+                                    onSubmit = viewModel::submit,
+                                    onDismissSuggestions = viewModel::clearSuggestions,
+                                    onCategory = viewModel::showCategory,
+                                    onOpen = viewModel::open,
+                                    onLoadMore = viewModel::loadMore,
+                                    onRetry = viewModel::retryFeed,
+                                )
+                                tab == Tab.SUBSCRIPTIONS -> {
+                                    val subscriptionFeed by libraryViewModel.feed.collectAsStateWithLifecycle()
+                                    LaunchedEffect(subscriptions) { libraryViewModel.refresh(force = false) }
+                                    BackHandler { tab = Tab.HOME }
+                                    SubscriptionsScreen(
+                                        channels = subscriptions,
+                                        feed = subscriptionFeed,
+                                        onRefresh = { libraryViewModel.refresh(force = true) },
+                                        onChannel = libraryViewModel::openChannel,
+                                        onOpen = viewModel::open,
+                                    )
+                                }
+                                else -> {
+                                    val history by app.library.history.collectAsStateWithLifecycle()
+                                    val settings by app.settings.state.collectAsStateWithLifecycle()
+                                    BackHandler { tab = Tab.HOME }
+                                    LibraryScreen(
+                                        favorites = favorites,
+                                        history = history,
+                                        settings = settings,
+                                        onOpen = viewModel::open,
+                                        onClearHistory = app.library::clearHistory,
+                                        onSkip = app.settings::setSkip,
+                                        onKeepHistory = app.settings::setKeepHistory,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     val playing = current
                     if (playing != null) {
                         MiniPlayer(
@@ -210,6 +288,10 @@ class MainActivity : ComponentActivity() {
                             },
                         )
                     }
+                    BottomBar(tab, onSelect = {
+                        libraryViewModel.closeChannel()
+                        tab = it
+                    })
                 }
             }
         }
@@ -218,7 +300,7 @@ class MainActivity : ComponentActivity() {
     private fun start(player: MediaController, request: PlaybackRequest) {
         val details = request.details
         // Même vidéo : changement de qualité ou nouvel essai, on reprend où on en était.
-        val position = if (player.currentMediaItem?.mediaId == details.url && !details.isLive) player.currentPosition else 0
+        val position = if (player.currentMediaItem?.mediaId == details.url && !details.isLive) player.currentPosition else request.startMs
         val item = MediaItem.Builder()
             .setMediaId(details.url)
             .setMediaMetadata(
@@ -228,7 +310,7 @@ class MainActivity : ComponentActivity() {
                     .setArtworkUri(details.thumbnailUrl?.toUri())
                     .build(),
             )
-            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setExtras(request.quality.source.toBundle()).build())
+            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setExtras(request.spec.toBundle()).build())
             .build()
         if (details.isLive) player.setMediaItem(item) else player.setMediaItem(item, position)
         player.prepare()
