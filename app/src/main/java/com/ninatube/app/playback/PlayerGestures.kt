@@ -3,6 +3,7 @@ package com.ninatube.app.playback
 import android.content.Context
 import android.view.GestureDetector
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import kotlin.math.abs
 
@@ -17,11 +18,13 @@ interface GestureActions {
     /** @param change part de la hauteur de l'écran parcourue, positive vers le haut. */
     fun volume(change: Float)
     fun brightness(change: Float)
+    /** @param enabled vrai pour remplir l'écran quitte à rogner l'image, faux pour la voir entière. */
+    fun fill(enabled: Boolean)
 }
 
 class PlayerGestures(context: Context, private val actions: GestureActions) : View.OnTouchListener {
-    /** Le glissement vertical ne règle volume et luminosité qu'en plein écran : ailleurs, il sert à défiler. */
-    var slideEnabled = false
+    /** Glisser et pincer n'agissent qu'en plein écran : ailleurs, on fait défiler la page. */
+    var fullscreen = false
 
     private var width = 0
     private var height = 0
@@ -50,7 +53,7 @@ class PlayerGestures(context: Context, private val actions: GestureActions) : Vi
         }
 
         override fun onScroll(start: MotionEvent?, event: MotionEvent, dx: Float, dy: Float): Boolean {
-            if (!slideEnabled || start == null || height == 0 || abs(dy) < abs(dx)) return false
+            if (!fullscreen || event.pointerCount > 1 || start == null || height == 0 || abs(dy) < abs(dx)) return false
             // Les bords servent à faire apparaître les barres du système.
             if (start.y < height * 0.1f || start.y > height * 0.9f) return false
             if (start.x < width / 2f) actions.brightness(dy / height) else actions.volume(dy / height)
@@ -58,9 +61,28 @@ class PlayerGestures(context: Context, private val actions: GestureActions) : Vi
         }
     })
 
+    private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        private var scale = 1f
+
+        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+            scale = 1f
+            return fullscreen
+        }
+
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            scale *= detector.scaleFactor
+            return true
+        }
+
+        override fun onScaleEnd(detector: ScaleGestureDetector) {
+            if (scale > 1.05f) actions.fill(true) else if (scale < 0.95f) actions.fill(false)
+        }
+    }).apply { isQuickScaleEnabled = false }
+
     override fun onTouch(view: View, event: MotionEvent): Boolean {
         width = view.width
         height = view.height
+        pinch.onTouchEvent(event)
         detector.onTouchEvent(event)
         if (fast && (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)) {
             fast = false

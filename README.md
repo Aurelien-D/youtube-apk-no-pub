@@ -13,7 +13,8 @@ le lecteur officiel qui les insère. Aucun compte ni clé d'API n'est nécessair
 - Mise à jour depuis l'application, sans réinstaller ni perdre ses données
 - Shorts masqués (réglable)
 - Gestes sur la vidéo : toucher deux fois à gauche ou à droite pour reculer ou avancer, rester appuyé pour la
-  vitesse x2, glisser en plein écran pour la luminosité (à gauche) et le volume (à droite)
+  vitesse x2. En plein écran, glisser pour la luminosité (à gauche) et le volume (à droite), écarter deux doigts
+  pour remplir l'écran
 - Recherche avec suggestions, et catégories (podcasts, musique, jeux vidéo, directs, bandes-annonces)
 - Choix de la qualité (1080p par défaut en Wi-Fi, 720p en données mobiles)
 - Son en arrière-plan et écran éteint, avec commandes dans la notification
