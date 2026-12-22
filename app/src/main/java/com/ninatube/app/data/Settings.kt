@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 data class SettingsState(
     val skip: Set<SegmentCategory> = setOf(SegmentCategory.SPONSOR),
     val keepHistory: Boolean = true,
+    val hideShorts: Boolean = true,
     /** Langue des sous-titres choisie la dernière fois, reprise d'une vidéo à l'autre ; null = désactivés. */
     val subtitleLanguage: String? = null,
 )
@@ -23,6 +24,8 @@ class Settings(context: Context) {
 
     fun setKeepHistory(enabled: Boolean) = update { it.copy(keepHistory = enabled) }
 
+    fun setHideShorts(enabled: Boolean) = update { it.copy(hideShorts = enabled) }
+
     fun setSubtitleLanguage(language: String?) = update { it.copy(subtitleLanguage = language) }
 
     private fun update(change: (SettingsState) -> SettingsState) {
@@ -31,6 +34,7 @@ class Settings(context: Context) {
         preferences.edit {
             putStringSet(SKIP, state.skip.map { it.id }.toSet())
             putBoolean(HISTORY, state.keepHistory)
+            putBoolean(HIDE_SHORTS, state.hideShorts)
             putString(SUBTITLES, state.subtitleLanguage)
         }
     }
@@ -41,6 +45,7 @@ class Settings(context: Context) {
         return SettingsState(
             skip = ids?.let { saved -> SegmentCategory.entries.filter { it.id in saved }.toSet() } ?: default.skip,
             keepHistory = preferences.getBoolean(HISTORY, default.keepHistory),
+            hideShorts = preferences.getBoolean(HIDE_SHORTS, default.hideShorts),
             subtitleLanguage = preferences.getString(SUBTITLES, null),
         )
     }
@@ -48,6 +53,7 @@ class Settings(context: Context) {
     private companion object {
         const val SKIP = "skip"
         const val HISTORY = "history"
+        const val HIDE_SHORTS = "hide_shorts"
         const val SUBTITLES = "subtitles"
     }
 }

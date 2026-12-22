@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.ninatube.app.data.Category
 import com.ninatube.app.data.Library
 import com.ninatube.app.data.PageToken
+import com.ninatube.app.data.PersonalFeed
 import com.ninatube.app.data.Quality
 import com.ninatube.app.data.Segment
 import com.ninatube.app.data.SegmentSource
@@ -34,7 +35,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class FeedState(
-    val category: Category = Category.PODCASTS,
+    val category: Category = Category.FOR_YOU,
     /** Recherche affichée ; null quand on parcourt une catégorie. */
     val query: String? = null,
     val items: List<VideoItem> = emptyList(),
@@ -70,13 +71,14 @@ data class PlaybackRequest(
 class MainViewModel(
     private val repository: VideoRepository,
     private val library: Library,
+    private val personalFeed: PersonalFeed,
     private val settings: Settings,
     private val segmentSource: SegmentSource,
     /** Hauteur d'image maximale choisie par défaut, selon le réseau du moment. */
     private val defaultMaxHeight: () -> Int,
 ) : ViewModel() {
 
-    private val _feed = MutableStateFlow(FeedState())
+    private val _feed = MutableStateFlow(FeedState(loading = true))
     val feed: StateFlow<FeedState> = _feed.asStateFlow()
 
     private val _watch = MutableStateFlow<WatchState?>(null)
@@ -103,11 +105,14 @@ class MainViewModel(
     private var consumedSerial = 0
 
     init {
-        showCategory(Category.PODCASTS)
+        // Rien à personnaliser au premier lancement : on montre une catégorie bien remplie.
+        feedJob = viewModelScope.launch {
+            showCategory(if (personalFeed.isAvailable()) Category.FOR_YOU else Category.PODCASTS)
+        }
     }
 
     fun showCategory(category: Category) = loadFeed(FeedState(category = category)) {
-        repository.category(category)
+        if (category == Category.FOR_YOU) VideoPage(personalFeed.forYou(), next = null) else repository.category(category)
     }
 
     /** Lance une recherche, ou ouvre directement la vidéo si [text] contient son lien. */

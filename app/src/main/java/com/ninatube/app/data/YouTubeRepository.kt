@@ -24,7 +24,10 @@ import org.schabi.newpipe.extractor.stream.SubtitlesStream
 import java.io.File
 import java.io.IOException
 
-class YouTubeRepository(private val subtitleDirectory: File) : VideoRepository {
+class YouTubeRepository(
+    private val subtitleDirectory: File,
+    private val hideShorts: () -> Boolean,
+) : VideoRepository {
 
     private val youtube get() = ServiceList.YouTube
 
@@ -97,7 +100,7 @@ class YouTubeRepository(private val subtitleDirectory: File) : VideoRepository {
     }
 
     override suspend fun latest(channel: ChannelRef): List<VideoItem> = io {
-        FeedInfo.getInfo(youtube, channel.url).relatedItems.filterIsInstance<StreamInfoItem>().map {
+        FeedInfo.getInfo(youtube, channel.url).relatedItems.shown().map {
             // Ce flux donne une date brute : l'interface la met en forme à partir de publishedAt.
             it.toVideoItem().copy(uploadedAt = null, publishedAt = it.uploadDate?.instant?.toEpochMilli())
         }
@@ -127,7 +130,12 @@ class YouTubeRepository(private val subtitleDirectory: File) : VideoRepository {
         this?.takeIf { Page.isValid(it) }?.let(create)
 
     private fun List<InfoItem>.toVideoItems(): List<VideoItem> =
-        filterIsInstance<StreamInfoItem>().map { it.toVideoItem() }
+        shown().map { it.toVideoItem() }
+
+    private fun List<InfoItem>.shown(): List<StreamInfoItem> {
+        val hide = hideShorts()
+        return filterIsInstance<StreamInfoItem>().filterNot { hide && (it.isShortFormContent || "/shorts/" in it.url) }
+    }
 
     private fun StreamInfoItem.toVideoItem() = VideoItem(
         // Une même vidéo doit toujours avoir la même adresse : c'est sa clé dans la bibliothèque.

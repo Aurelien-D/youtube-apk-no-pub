@@ -11,7 +11,9 @@ object YouTubeLinks {
 
     /** L'adresse canonique de la première vidéo trouvée, ou null. */
     fun findVideo(text: String?): String? =
-        videoIdOf(text)?.let { "https://www.youtube.com/watch?v=$it" }
+        videoIdOf(text)?.let(::urlOf)
+
+    fun urlOf(id: String): String = "https://www.youtube.com/watch?v=$id"
 
     /** L'identifiant de la première vidéo trouvée, ou null. */
     fun videoIdOf(text: String?): String? =

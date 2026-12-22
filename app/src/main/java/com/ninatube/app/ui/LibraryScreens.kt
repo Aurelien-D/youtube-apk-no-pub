@@ -7,14 +7,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -29,6 +32,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -37,6 +43,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,8 +59,10 @@ import com.ninatube.app.ChannelState
 import com.ninatube.app.R
 import com.ninatube.app.SubscriptionFeedState
 import com.ninatube.app.data.ChannelRef
+import com.ninatube.app.data.Release
 import com.ninatube.app.data.SegmentCategory
 import com.ninatube.app.data.SettingsState
+import com.ninatube.app.data.UpdateState
 import com.ninatube.app.data.VideoItem
 import androidx.compose.material3.Tab as MaterialTab
 
@@ -78,13 +87,39 @@ fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
     }
 }
 
+/** Remplace [BottomBar] sur tablette, où la place est sur les côtés. */
 @Composable
-private fun Avatar(url: String?, modifier: Modifier) = AsyncImage(
-    url,
-    contentDescription = null,
-    modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
-    contentScale = ContentScale.Crop,
-)
+fun SideBar(selected: Tab, onSelect: (Tab) -> Unit) {
+    NavigationRail(Modifier.width(96.dp), windowInsets = WindowInsets(0)) {
+        Spacer(Modifier.weight(1f))
+        Tab.entries.forEach {
+            NavigationRailItem(
+                selected = it == selected,
+                onClick = { onSelect(it) },
+                icon = { Icon(painterResource(it.icon), contentDescription = null) },
+                label = { Text(stringResource(it.label)) },
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        }
+        Spacer(Modifier.weight(1f))
+    }
+}
+
+/** L'image de la chaîne, ou son initiale quand elle n'est pas connue. */
+@Composable
+private fun Avatar(channel: ChannelRef, modifier: Modifier) {
+    Box(modifier.clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), Alignment.Center) {
+        if (channel.avatarUrl == null) {
+            Text(
+                channel.name.take(1).uppercase(),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        } else {
+            AsyncImage(channel.avatarUrl, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
+    }
+}
 
 @Composable
 fun ChannelHeader(
@@ -95,7 +130,7 @@ fun ChannelHeader(
     detail: String? = null,
 ) {
     Row(modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Avatar(channel.avatarUrl, Modifier.size(40.dp))
+        Avatar(channel, Modifier.size(40.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 channel.name,
@@ -167,7 +202,7 @@ fun SubscriptionsScreen(
                                 Arrangement.spacedBy(4.dp),
                                 Alignment.CenterHorizontally,
                             ) {
-                                Avatar(channel.avatarUrl, Modifier.size(56.dp))
+                                Avatar(channel, Modifier.size(56.dp))
                                 Text(
                                     channel.name,
                                     style = MaterialTheme.typography.labelMedium,
@@ -189,15 +224,15 @@ fun SubscriptionsScreen(
 fun LibraryScreen(
     favorites: List<VideoItem>,
     history: List<VideoItem>,
-    settings: SettingsState,
     onOpen: (VideoItem) -> Unit,
     onClearHistory: () -> Unit,
-    onSkip: (SegmentCategory, Boolean) -> Unit,
-    onKeepHistory: (Boolean) -> Unit,
+    onImport: () -> Unit,
+    settings: @Composable () -> Unit,
 ) {
     var page by rememberSaveable { mutableStateOf(0) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
+    var filter by rememberSaveable { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -210,20 +245,33 @@ fun LibraryScreen(
                 Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.settings))
             }
         }
-        val videos = if (page == 0) favorites else history
-        if (videos.isEmpty()) {
+        val all = if (page == 0) favorites else history
+        if (all.isEmpty()) {
             Message(stringResource(if (page == 0) R.string.empty_favorites else R.string.empty_history), onRetry = null)
-        } else {
-            LazyColumn(Modifier.fillMaxSize()) {
-                if (page == 1) {
-                    item {
-                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Alignment.CenterEnd) {
-                            TextButton({ confirmClear = true }) { Text(stringResource(R.string.clear_history)) }
-                        }
-                    }
-                }
-                items(videos, key = VideoItem::url) { VideoRow(it, onClick = { onOpen(it) }) }
+            if (page == 1) {
+                Button(onImport, Modifier.align(Alignment.CenterHorizontally)) { Text(stringResource(R.string.import_title)) }
             }
+            return@Column
+        }
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                filter,
+                onValueChange = { filter = it },
+                Modifier.weight(1f),
+                placeholder = { Text(stringResource(R.string.search), maxLines = 1) },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
+                singleLine = true,
+                shape = CircleShape,
+            )
+            if (page == 1) TextButton({ confirmClear = true }) { Text(stringResource(R.string.clear)) }
+        }
+        val videos = remember(all, filter) {
+            val words = filter.trim().split(' ')
+            all.filter { video -> words.all { video.title.contains(it, true) || video.channel.contains(it, true) } }
+        }
+        if (videos.isEmpty()) Message(stringResource(R.string.no_results), onRetry = null)
+        LazyVerticalGrid(GridCells.Adaptive(360.dp), Modifier.fillMaxSize()) {
+            items(videos, key = VideoItem::url) { VideoRow(it, onClick = { onOpen(it) }) }
         }
     }
 
@@ -242,7 +290,7 @@ fun LibraryScreen(
     }
     if (showSettings) {
         ModalBottomSheet(onDismissRequest = { showSettings = false }) {
-            SettingsContent(settings, onSkip, onKeepHistory)
+            settings()
         }
     }
 }
@@ -260,9 +308,19 @@ fun SettingsContent(
     settings: SettingsState,
     onSkip: (SegmentCategory, Boolean) -> Unit,
     onKeepHistory: (Boolean) -> Unit,
+    onHideShorts: (Boolean) -> Unit,
+    onImport: () -> Unit,
+    version: String,
+    update: UpdateState,
+    onCheckUpdate: () -> Unit,
+    onUpdate: (Release) -> Unit,
 ) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp)) {
-        Text(stringResource(R.string.skip_title), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.version, version), style = MaterialTheme.typography.titleMedium)
+        UpdateStatus(update, onCheckUpdate, onUpdate)
+        FilledTonalButton(onImport, Modifier.padding(vertical = 8.dp)) { Text(stringResource(R.string.import_title)) }
+        Option(stringResource(R.string.hide_shorts), null, settings.hideShorts, onHideShorts)
+        Text(stringResource(R.string.skip_title), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
         SegmentCategory.entries.forEach {
             Option(stringResource(it.label()), null, it in settings.skip) { on -> onSkip(it, on) }
         }
