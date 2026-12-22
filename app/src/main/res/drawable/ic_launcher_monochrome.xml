@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Silhouette pour les icônes thématiques d'Android 13 : yeux et truffe évidés. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M31,54L31,32Q31,27.5 34.6,30.2L46,38.5Q54,36.5 62,38.5L73.4,30.2Q77,27.5 77,32L77,54C79,70 68,79 54,79C40,79 29,70 31,54zM41,57a3.8,4.8 0,1 0,7.6 0a3.8,4.8 0,1 0,-7.6 0zM59.4,57a3.8,4.8 0,1 0,7.6 0a3.8,4.8 0,1 0,-7.6 0zM51.6,63.6h4.8q1.4,0 0.5,1.1l-2.1,2.4q-0.8,0.9 -1.6,0l-2.1,-2.4q-0.9,-1.1 0.5,-1.1z" />
+</vector>
